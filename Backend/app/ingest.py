@@ -30,7 +30,7 @@ DEVICE_KIND = {
     "lock_state": "lock-actuator",
 }
 
-# Physical range of the HC-SR04 used by the motion sensor; the IDS uses 1..1000.
+# Physical range of the HC-SR04 used by the motion sensor; the IDS (Lab/monitor.py) uses the same range.
 MIN_PLAUSIBLE_CM = 2.0
 MAX_PLAUSIBLE_CM = 400.0
 LOCK_STATES = {"locked", "unlocked", "offline"}

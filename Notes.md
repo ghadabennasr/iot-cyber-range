@@ -413,7 +413,7 @@ version, which sent plain text).
 | `no configuration file provided: not found` | Command run from the wrong folder | Run Docker commands from the repository root (where `docker-compose.yml` is) |
 | `failed to connect to the docker API` while creating users | Docker Desktop was not running | Start Docker Desktop and wait for the engine; check with `docker version` |
 | Container name `/iot-mqtt-broker` already in use | Container left over from the earlier setup in another folder | `docker rm -f iot-mqtt-broker`, then `docker compose up -d` |
-| Dashboard proxy failed: port 8080 not available | Another local service (an Oracle Database listener) already uses 8080 | The dashboard host port is configurable: `DASHBOARD_PORT` in `.env` (default 8080) |
+| Dashboard proxy failed: port 8080 not available | Another local service (an Oracle Database listener) already uses 8080 | The dashboard is published on host port 8081 instead (`127.0.0.1:8081:8080` in `docker-compose.yml`) |
 | `response.ps1` "is not digitally signed" | File came from a downloaded zip and Windows marked it as from the internet | `Unblock-File .\Lab\response.ps1`, or `Get-ChildItem -Recurse -Include *.ps1 \| Unblock-File`; alternative: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` |
 | Old generic alerts ("rejected a connection or topic operation") still listed after the patch | Rows from earlier runs remain in the SQLite DB | Reset: `docker compose down -v`, empty `Lab\runtime\`, `docker compose up -d` (wipes all history) |
 | Question about enabling a VS Code env setting | Not needed: Docker Compose reads `.env` from the repo root by itself | None; `python.terminal.useEnvFile` only matters for VS Code terminals and nothing here uses it |
@@ -517,8 +517,8 @@ output; the denial is shown by the broker log and by the dashboard alert.
 |---|---------|--------|----------------|
 | 1 | `dashboard-proxy` and `backend` both published `127.0.0.1:8081` | The second container would fail to start | Dashboard stays on 8081, backend API moved to **8082** |
 | 2 | Backend turns a scan of an authorized badge into `UNLOCK`; the `badge1` credential is meant to be low-privilege and may be public (Wokwi), and `B-102` is in the firmware | Anyone with the credential can open the door; the README claimed it only allows "fake events" | README corrected; to demo as a `badge-replay` scenario and add a detection rule (replay / `seq` check on badges) |
-| 3 | `GET /api/*` (including `/api/badges`) is unauthenticated and reachable from the attacker container | Authorized badge IDs can be listed | Decide: add a read token, or keep it and document it |
-| 4 | IDS range is 1..1000 cm, backend range is 2..400 cm | Two systems disagree on what is anomalous | Align on the HC-SR04 range |
+| 3 | `GET /api/*` (including `/api/badges`) is unauthenticated and reachable from the attacker container | Authorized badge IDs can be listed | Decide: add a read token, or keep it and document it. `/api/badges` now requires the token (2026-12-07); the other reads are still open |
+| 4 | IDS range is 1..1000 cm, backend range is 2..400 cm | Two systems disagree on what is anomalous | Align on the HC-SR04 range. Resolved 2026-12-07: both use 2–400 cm |
 | 5 | Alerts are in SQLite (security monitor), events in PostgreSQL (backend) | Two stores, two dashboards | Store alerts in the backend DB or publish them on an `alerts/#` topic |
 | 6 | README and Notes still described backend, motion sensor and lock as not started | Stale documentation | README rewritten; this step added |
 
@@ -531,15 +531,21 @@ No PlatformIO build, Wokwi run or full end-to-end run (badge -> backend ->
 
 ## Known issues / tech debt
 
-- [ ] **Motion and lock firmware:** Run the PlatformIO builds and Wokwi simulations for both devices and record the results.
-- [ ] **Backend integration:** Verify integration between the IDS, backend database, and device firmware.
-- [ ] **Badge replay:** Implement and test replay detection and sequence validation.
-- [ ] **Unauthenticated backend reads:** Review read endpoints and implement appropriate access control.
-- [ ] **Sensor range mismatch:** Align IDS and backend validation ranges.
-- [x] **Backend port conflict:** Resolved; backend API recorded on port 8082.
+- [ ] **Motion and lock firmware:** run the PlatformIO builds and Wokwi simulations and record the results (the device chain itself was verified with the simulators on 2026-12-07).
+- [x] **Block action:** verified 2026-12-07 for `controller` and `badge1` (see "Response action test").
+- [ ] **Response queue has no deduplication:** every dashboard click queues a new request and the watcher restarts the broker for each one, even if the account is already blocked. Planned fix: skip the restart when the user is already blocked.
+- [ ] **Critical accounts can be blocked from the dashboard:** `backend` and `controller` can be queued for a block, which stops event ingestion or lock commands. Only `ids` and `dashboard` are protected today.
+- [ ] **Watcher replays stale requests:** requests left in `response-requests.jsonl` are re-applied after a manual unblock, re-blocking accounts. Clear the queue between tests.
+- [ ] **Lock simulator does not resubscribe:** after a broker restart or a reconnect it stays connected but no longer receives commands; restart it once after every broker restart. Never run two copies (same client ID).
+- [ ] **Badge replay:** no `seq` check on badge scans; documented weakness, to be shown as a scenario.
+- [ ] **Remaining unauthenticated reads:** `/api/badges` now needs the token; the other `GET /api/*` endpoints are still open and reachable from the attacker container.
+- [ ] **Two alert stores:** IDS alerts (SQLite) and application events (PostgreSQL) are separate; document or merge.
+- [ ] **Backend tests:** run `pytest` outside the container (the production image has no test tools).
+- [ ] **bore.pub instability:** keep a recorded demo run or the simulators as a fallback.
+- [x] **Sensor range mismatch:** resolved 2026-12-07 (IDS and backend both use 2–400 cm).
+- [x] **Backend port conflict:** resolved; backend API on port 8082.
 
-
-
+## Screenshots reference
 
 | Figure | Description |
 |---|---|
@@ -587,6 +593,19 @@ No PlatformIO build, Wokwi run or full end-to-end run (badge -> backend ->
 | Baseline_Step81 | `controller` publish to `lock1/auth-test` (denied in broker log) |
 | Baseline_Step88 | Broker audit log with `Denied PUBLISH` entries |
 | Baseline_Step86 | Controller ACL rule in `acl.conf` |
+| compose-ps | All six services running (2026-12-07) |
+| health-ok | Backend `/health`: database, ingest and controller all True |
+| lock-unlock-alarm | Lock simulator: UNLOCK, ALARM, alarm timeout |
+| api-lock-commands | Commands issued by the backend |
+| api-badges-auth | `/api/badges` with and without the token |
+| dashboard-block-queued | Dashboard Response panel after queuing a block |
+| block-watcher | Response watcher applying a block |
+| acl-deny-block | `acl.conf` with the deny block between the markers |
+| broker-denied-publish | Broker log: `Denied PUBLISH` from the blocked account |
+| badge-after-unblock | Lock simulator: UNLOCK after the account was unblocked |
+| scenario-run-2026-12-07 | Terminal output of the `lateral-movement` run on the merged stack |
+| dashboard-alerts-2026-12-07 | Dashboard alerts after the `lateral-movement` run |
+
 ---
 ## Initial Pre-Start Inspection — 2026-10-19
 
@@ -779,3 +798,153 @@ These items require follow-up; they do not invalidate the individual checks that
 The later checks verified service startup, backend health, dashboard and monitoring endpoint availability, rejection of tested unauthorized API and MQTT requests, MQTT ACL denials, broker audit logging, and honeypot startup.
 
 The lateral-movement scenario and its four expected alerts were already recorded in Step 13. Additional attack scenarios, response-action verification, and the authorized controller command path remain pending. Full end-to-end operation has not yet been recorded as successful.
+
+---
+
+## Re-verification after the merge — 2026-12-07
+
+**Goal:** bring the merged project (lab + backend) up in a fresh folder, fix
+the inconsistencies found in review, and verify the device chain end to end.
+
+### Fixes applied
+
+| # | Problem | Fix |
+|---|---------|-----|
+| 1 | Compose published the broker on host port 1884, while the README, the bore command and `simulate_devices.py` use 1883 | `docker-compose.yml` set back to `127.0.0.1:1883:1883` |
+| 2 | IDS accepted motion distances of 1–1000 cm, the backend 2–400 cm | `Lab/monitor.py` now uses `MIN_DISTANCE_CM = 2` and `MAX_DISTANCE_CM = 400` |
+| 3 | Stale `dashboard` / `canary` entries in `passwordfile.example` and `response.ps1` | Removed |
+| 4 | `GET /api/badges` listed valid badge IDs without authentication | Now requires the bearer `API_TOKEN` |
+
+Badge replay (no `seq` check on badge scans) is left as a documented weakness:
+a check would block legitimate badges after a device reboot resets its counter.
+
+### Problems met while restarting, and answers
+
+| Problem | Cause | Fix |
+|---|---|---|
+| `container name "/iot-mqtt-broker" is already in use` | Container left from an earlier run; the old compose file hard-coded the name | `docker compose down --remove-orphans`; merged compose file has no `container_name` |
+| Only lab services started, no backend or postgres | Folder still held the lab-only compose file and no `Backend/` | Copied `Backend/`, `Lab/`, `esp32/`, `docker-compose.yml` and broker config from the merged project; secrets left untouched |
+| `IDS MQTT connection rejected: Not authorized` | `passwordfile` had been modified after `passwords.txt` (timestamps differed), so stored hashes most likely no longer matched the recorded passwords | Reset every account from `passwords.txt` with `add-user.ps1`, rewrote `ids.password`, restarted |
+| `No module named pytest` in the backend container | Production image has no test tools | Not a project bug; backend tests to be run outside the container |
+| `No module named 'paho'` running the simulator | Python package missing on the host | `pip install paho-mqtt` |
+| `Set BADGE1_PASSWORD in the environment` | Environment variables only exist in the window where they were set | Load the passwords in each new PowerShell window |
+
+### Results
+
+- **Stack:** all six services up (broker, honeypot, security monitor, dashboard
+  proxy, postgres healthy, backend).
+
+  ![Compose ps](screenshots/compose-ps.png)
+  *All services running*
+
+- **Health:** `/health` returns `status: ok` with `database`, `mqtt_ingest` and
+  `mqtt_controller` all `True`; the backend log shows both MQTT connections.
+
+  ![Health](screenshots/health-ok.png)
+  *Backend health check*
+
+- **Unit tests (Lab):** 22 tests ran, all OK.
+
+- **Device chain (simulators):**
+  - Badge `B-102` was granted and the backend issued `UNLOCK` (issued by
+    `automation`, published); the lock moved to `unlocked`.
+  - Three denied scans of `EVIL-1` within 60 s produced an `ALARM`; the lock
+    moved to `locked` with the alarm on and returned to normal after the alarm
+    timeout.
+  - All events and commands were stored and visible through `/api/events` and
+    `/api/lock/commands`.
+
+  ![Lock unlock and alarm](screenshots/lock-unlock-alarm.png)
+  *Lock simulator: UNLOCK, ALARM, alarm timeout*
+
+  ![Lock commands](screenshots/api-lock-commands.png)
+  *Commands issued by the backend*
+
+- **Authentication patch:** `/api/badges` returns the badge list with the
+  token and `Missing or invalid token` without it.
+
+  ![Badges auth](screenshots/api-badges-auth.png)
+  *`/api/badges` with and without the token*
+
+### Attack scenario run: `lateral-movement`
+
+Run on the merged stack with
+`Lab/run-scenario.ps1 -Scenario lateral-movement` (the attacker container logs in
+as `badge1`, probes the honeypot, then tries to publish to `facility/lock1/cmd`).
+The dashboard listed the four expected alerts, all raised within the same second
+(12:46:16 UTC):
+
+| Severity | Rule | Details |
+|----------|------|---------|
+| critical | `honeypot-to-broker-correlation` | The same lab source contacted the honeypot and then triggered a broker denial |
+| high | `forged-lock-command` | `badge1` tried to publish to `facility/lock1/cmd`, which only the controller may command |
+| medium | `unauthorized-mqtt-activity` | Mosquitto rejected a publish from `badge1` |
+| low | `honeypot-contact` | `172.23.0.7` contacted the simulated maintenance honeypot |
+
+The alerts are derived from the broker's `Denied PUBLISH` log entries and from
+the honeypot log, so they also show that the ACL rejected the forged command.
+
+![Scenario run](screenshots/scenario-run-2026-12-07.png)
+*Terminal output of the scenario run*
+
+![Dashboard alerts](screenshots/dashboard-alerts-2026-12-07.png)
+*Alerts panel after the run*
+
+### Response action test
+
+The response watcher (`Lab/response.ps1 -Action Watch`) applies requests queued
+from the dashboard by adding a `user X` / `topic deny #` block between the
+`BEGIN`/`END` markers of `Broker/acl.conf` and restarting the broker.
+
+**1. Block of `controller` (queued by mistake from the dashboard's default
+selection, then used as a test).** The ACL showed `user controller` with
+`topic deny #`. A command published by the backend's controller account was
+rejected: the broker log shows `Denied PUBLISH from cyberrange-controller` on
+`facility/lock1/cmd`. After `response.ps1 -Action Unblock -User controller` the
+markers were empty again and `/health` showed `mqtt_controller: True`. This
+also shows that the deny block takes precedence over the later
+`topic write` rule of the same account.
+
+**2. Block of `badge1`.** The ACL showed `user badge1` with `topic deny #`.
+A scan sent as `badge1` was rejected by the broker:
+`Denied PUBLISH from badge-controller-sim` on `facility/badge1/access`. No new
+`badge_access` event was stored by the backend and the lock received no
+`UNLOCK`. The simulator itself printed its normal output, because a denied
+publish returns no error to the client; the evidence is the broker log and the
+absence of a backend event.
+
+![Block queued](screenshots/dashboard-block-queued.png)
+*Dashboard Response panel: block queued (token field masked)*
+
+![Watcher](screenshots/block-watcher.png)
+*Watcher applying the block and restarting the broker*
+
+![ACL deny block](screenshots/acl-deny-block.png)
+*`Broker/acl.conf` with the deny block between the markers*
+
+![Denied publish](screenshots/broker-denied-publish.png)
+*Broker log: `Denied PUBLISH` from the blocked account*
+
+**3. Recovery.** After unblocking, a scan produced a `badge_access` event and
+the lock simulator received `UNLOCK`, unlocked, and relocked automatically.
+
+![After unblock](screenshots/badge-after-unblock.png)
+*Lock simulator after the unblock: `UNLOCK`, `unlocked`, `auto-relock`*
+
+**Findings from this test:**
+
+| # | Finding | Impact | Decision |
+|---|---------|--------|----------|
+| 1 | The request queue has no deduplication: about 14 duplicate `badge1` requests (32 queued in total) each rewrote the ACL and restarted the broker | Repeated disconnects of every client while the backlog is processed | Skip the restart when the user is already blocked (not yet implemented) |
+| 2 | `backend` and `controller` can be blocked from the dashboard | Blocking `backend` stops ingestion and lock commands; the lab loses its own control path | Protect critical accounts or require confirmation (not yet implemented) |
+| 3 | The watcher kept applying queued requests after manual unblocks, re-blocking `badge1` and then `backend` | A manual unblock does not stick while old requests remain queued | Clear `response-requests.jsonl` between tests; copies kept as `.old` |
+| 4 | Broker restart drops every client | The lock simulator stays connected after a reconnect but is no longer subscribed, so it ignores commands | Restart the simulator after every broker restart; never run two copies |
+| 5 | Two lock simulators with the same client ID kicked each other off about once a second, filling the event log with `offline` (last-will) events | Test noise in `/api/events` (ids 43-135) | Run exactly one copy; the events are test data |
+
+### Still to do
+
+- Motion simulator run (the first attempt had no `MOTION1_PASSWORD` set).
+- Implement the response-queue fixes from the findings table (deduplication, protected accounts).
+- Wokwi run of all three firmwares through the bore tunnel.
+- Backend test suite outside the container.
+- Demo rehearsal and report.

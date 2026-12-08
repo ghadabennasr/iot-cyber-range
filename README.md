@@ -148,7 +148,7 @@ sequenceDiagram
 | `GET /api/devices` | none | Devices seen on the broker |
 | `GET /api/events` | none | Raw journal (filter by type / device) |
 | `GET /api/badge-events`, `/api/motion`, `/api/lock/state`, `/api/lock/commands`, `/api/stats` | none | Typed views |
-| `GET /api/badges` | none | Authorized badges |
+| `GET /api/badges` | Bearer `API_TOKEN` | Authorized badges |
 | `POST /api/lock/command` | Bearer `API_TOKEN` | Send `LOCK` / `UNLOCK` / `ALARM` / `ALARM_OFF` |
 | `POST /api/badges` | Bearer `API_TOKEN` | Add / update / deactivate a badge |
 
@@ -372,10 +372,9 @@ See `Notes.md` for the detailed build log.
 - Tunnel traffic is unencrypted (see Known technical constraint).
 - **Badge replay:** a leaked `badge1` credential plus a valid badge ID opens the
   door; badge scans have no replay or `seq` check (motion readings do).
-- **Unauthenticated reads:** `GET /api/*` endpoints (including `/api/badges`)
-  have no token, and the backend is reachable from the attacker container.
-- The IDS treats motion distance 1–1000 cm as normal while the backend treats
-  2–400 cm as plausible; the two should be aligned.
+- **Unauthenticated reads:** the other `GET /api/*` endpoints (events, devices,
+  lock state) have no token, and the backend is reachable from the attacker
+  container. Only `/api/badges` requires the token.
 - Security alerts (SQLite) and application events (PostgreSQL) live in separate
   stores with separate dashboards.
 

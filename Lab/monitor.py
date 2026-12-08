@@ -26,6 +26,8 @@ DASHBOARD_TOKEN = os.environ.get("DASHBOARD_TOKEN", "")
 DATABASE_LOCK = threading.Lock()
 REQUEST_LOCK = threading.Lock()
 MAX_SEQ_JUMP = 1000
+MIN_DISTANCE_CM = 2      # HC-SR04 physical range; same as Backend/app/ingest.py
+MAX_DISTANCE_CM = 400
 MAX_TRACKED_CLIENTS = 500
 COMMAND_TOPIC = re.compile(r"^facility/[^/]+/cmd$")
 CONNECT_LINE = re.compile(r"New client connected from (\S+) as (\S+) \(([^)]*)\)")
@@ -143,7 +145,7 @@ def process_mqtt_message(message):
         if isinstance(reading, dict):
             distance = reading.get("distance_cm")
             sequence = reading.get("seq")
-            if isinstance(distance, (int, float)) and not 1 <= distance <= 1000:
+            if isinstance(distance, (int, float)) and not MIN_DISTANCE_CM <= distance <= MAX_DISTANCE_CM:
                 create_alert(
                     "sensor-range-anomaly",
                     "high",
