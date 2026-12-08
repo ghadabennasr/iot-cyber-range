@@ -102,7 +102,7 @@ def send_lock_command(body: LockCommand):
     return result
 
 
-@app.get("/api/badges")
+@app.get("/api/badges", dependencies=[Depends(require_token)])
 def badges():
     return db.list_badges()
 

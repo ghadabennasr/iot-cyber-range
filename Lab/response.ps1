@@ -3,7 +3,7 @@ param(
     [ValidateSet("Block", "Unblock", "Watch")]
     [string]$Action,
 
-    [ValidateSet("badge1", "motion1", "lock1", "controller", "backend", "canary")]
+    [ValidateSet("badge1", "motion1", "lock1", "controller", "backend")]
     [string]$User,
 
     [ValidateRange(1, 60)]
@@ -97,7 +97,7 @@ function Add-ResponseResult($request, [string]$status, [string]$message) {
 }
 
 function Apply-Response([string]$Operation, [string]$Username) {
-    if ($Username -notin @("badge1", "motion1", "lock1", "controller", "backend", "canary")) {
+    if ($Username -notin @("badge1", "motion1", "lock1", "controller", "backend")) {
         throw "Unknown lab MQTT username '$Username'."
     }
     $state = Read-ResponseState
